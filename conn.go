@@ -39,6 +39,20 @@ func transportErrBadConn(err error) error {
 	return err
 }
 
+// R4 (2026-04-22): clear the transaction flag on the poisoned connection so
+// database/sql can't accidentally reuse it with a dangling in-tx state.
+// Called BEFORE converting the error to driver.ErrBadConn. Caller must hold
+// c.mu.
+func (c *Conn) clearTxStateOnTransportFailureLocked() {
+	if c.inTx {
+		c.inTx = false
+		c.setGRPCTransactionStateLocked(false)
+	}
+	if c.state == StateInTransaction {
+		c.state = StateInError
+	}
+}
+
 // Conn represents a connection to a Geode database.
 type Conn struct {
 	cfg       *Config
@@ -450,13 +464,20 @@ func (c *Conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 		ReadOnly: opts.ReadOnly,
 	})
 	if err := c.transport.SendProto(ctx, msg); err != nil {
-		return nil, err
+		// R4 (2026-04-22): transport failure before BEGIN ack — the
+		// server has not flipped `in_txn` yet, so just convert to a
+		// bad-conn so database/sql discards the connection.
+		return nil, transportErrBadConn(err)
 	}
 
 	// Read response
 	resp, err := c.transport.ReceiveProto(ctx)
 	if err != nil {
-		return nil, err
+		// The server MAY have processed BEGIN before the transport
+		// dropped.  Clear the local flag (it's currently false anyway)
+		// and return bad-conn.  The server-side stream-close hook (R3)
+		// rolls back any orphaned txn when the QUIC stream closes.
+		return nil, transportErrBadConn(err)
 	}
 
 	if resp.GetBegin() == nil {
@@ -506,12 +527,14 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.Name
 		Params: protoParams,
 	})
 	if err := c.transport.SendProto(ctx, msg); err != nil {
+		c.clearTxStateOnTransportFailureLocked()
 		return nil, transportErrBadConn(err)
 	}
 
 	// Read response
 	resp, err := c.transport.ReceiveProto(ctx)
 	if err != nil {
+		c.clearTxStateOnTransportFailureLocked()
 		return nil, transportErrBadConn(err)
 	}
 
@@ -532,6 +555,7 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.Name
 	// After the final data page, the server may send a metrics frame.
 	if execResp.GetSchema() != nil || execResp.GetPage() != nil {
 		if err := c.drainExecStream(ctx, execResp); err != nil {
+			c.clearTxStateOnTransportFailureLocked()
 			return nil, transportErrBadConn(err)
 		}
 	}
@@ -580,6 +604,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		Params: protoParams,
 	})
 	if err := c.transport.SendProto(ctx, msg); err != nil {
+		c.clearTxStateOnTransportFailureLocked()
 		c.mu.Unlock()
 		return nil, transportErrBadConn(err)
 	}
@@ -587,6 +612,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	// Read response (could be schema, page, error, etc.)
 	resp, err := c.transport.ReceiveProto(ctx)
 	if err != nil {
+		c.clearTxStateOnTransportFailureLocked()
 		c.mu.Unlock()
 		return nil, transportErrBadConn(err)
 	}
@@ -622,6 +648,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	if execResp.GetSchema() != nil {
 		pageResp, err := c.transport.ReceiveProto(ctx)
 		if err != nil {
+			c.clearTxStateOnTransportFailureLocked()
 			c.mu.Unlock()
 			return nil, transportErrBadConn(err)
 		}
