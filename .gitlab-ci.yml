@@ -73,16 +73,16 @@ include:
         - '.gitlab-ci.yml'
 
   # Security scanning - pinned to v1.11.0
-  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@v1.63.1
+  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@v1.64.1
 
   # SBOM generation and scanning - pinned to v1.11.0
   # allow_failure: external syft download may fail due to DNS/network issues
-  - component: gitlab.com/devnw/ci-catalog/sbom-generate@v1.63.1
+  - component: gitlab.com/devnw/ci-catalog/sbom-generate@v1.64.1
 
-  - component: gitlab.com/devnw/ci-catalog/sbom-scan@v1.63.1
+  - component: gitlab.com/devnw/ci-catalog/sbom-scan@v1.64.1
 
   # Release creation - pinned to v1.11.0
-  - component: gitlab.com/devnw/ci-catalog/release-semantic@v1.63.1
+  - component: gitlab.com/devnw/ci-catalog/release-semantic@v1.64.1
     inputs:
       release_auth: job_token
       stage: release
@@ -142,7 +142,7 @@ stages:
 proto-check:
   extends: .go-validation-cache
   stage: lint
-  image: golang:1.27.4
+  image: golang:1.27.5
   script:
     - make proto-check
   allow_failure: false
@@ -162,7 +162,7 @@ proto-check:
 .integration-geode-base:
   extends: .go-validation-cache
   stage: integration
-  image: golang:1.27.4
+  image: golang:1.27.5
   services:
     - name: geodedb/geode:0.8.27@sha256:2c5a9b856ab7ba4b12e6bc88786a663c3321270eec308bde5f8f9028fa69bb85
       alias: geode
