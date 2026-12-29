@@ -169,6 +169,7 @@ func TestIntegration_ReadOnlyRole(t *testing.T) {
 		"GRANT READ ON GRAPH "+roleGraph+" TO "+roUser); err != nil {
 		t.Logf("GRANT READ ON GRAPH: %v (may already be granted)", err)
 	}
+	bindReadOnlyProbe(ctx, t, admin, roUser)
 
 	// No read_only=true here on purpose: the client-side gate must be OFF so
 	// the refusal can only come from the engine.
@@ -208,4 +209,39 @@ func TestIntegration_ReadOnlyRole(t *testing.T) {
 			err, de.Code, de.Class, StatusPermissionDenied)
 	}
 	t.Logf("engine refused the readonly-role write as: %v", err)
+}
+
+// bindReadOnlyProbe keeps the test about graph privileges on engines
+// that also require an explicit tenant binding at HELLO. These disposable
+// identities receive only the integration tenant, never a wildcard.
+func bindReadOnlyProbe(ctx context.Context, t *testing.T, admin *sql.DB, user string) {
+	t.Helper()
+	cfg, err := ParseDSN(sharedDSN)
+	if err != nil {
+		t.Fatalf("integration DSN: %v", err)
+	}
+	connector, err := NewConnector(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := connector.ServerInfo(ctx)
+	if err != nil {
+		t.Fatalf("server capabilities: %v", err)
+	}
+	if !info.Capabilities.Has(CapTenantBindingServerVerified) {
+		return
+	}
+	// The administrative procedure takes literal identifiers only.
+	var grant string
+	switch user {
+	case "retryclass_ro":
+		grant = "CALL geode.tenant.grant('retryclass_ro', '" + harnessTenant + "')"
+	case "ro_probe":
+		grant = "CALL geode.tenant.grant('ro_probe', '" + harnessTenant + "')"
+	default:
+		t.Fatal("unknown read-only test identity")
+	}
+	if _, err := admin.ExecContext(ctx, grant); err != nil {
+		t.Fatalf("assign read-only probe to harness tenant: %v", err)
+	}
 }

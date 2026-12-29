@@ -21,7 +21,8 @@ const (
 	quicInitialConnectionReceiveWindow = 8 * 1024 * 1024  // 8MB initial connection window
 	quicMaxConnectionReceiveWindow     = 32 * 1024 * 1024 // 32MB max connection window
 	quicReadBufferSize                 = 64 * 1024        // 64KB buffer
-	lengthPrefixSize                   = 4                // 4-byte big-endian length prefix
+	maxServerMessageBytes              = 16 * 1024 * 1024
+	lengthPrefixSize                   = 4 // 4-byte big-endian length prefix
 )
 
 // Transport operation name constants used in TransportError.Op fields.
@@ -382,7 +383,7 @@ func (t *QUICTransport) ReceiveProto(ctx context.Context) (*proto.QuicServerMess
 	msgLen := binary.BigEndian.Uint32(t.lenBuf[:])
 
 	// Sanity check length (16MB max)
-	if msgLen > 16*1024*1024 {
+	if msgLen > maxServerMessageBytes {
 		return nil, &TransportError{
 			Op:    constOpRead,
 			Addr:  t.addr,
@@ -442,6 +443,12 @@ func (t *QUICTransport) TryReceiveProtoBuffered() (*proto.QuicServerMessage, boo
 	}
 
 	msgLen := binary.BigEndian.Uint32(peeked)
+	// Apply the same frame limit before converting a length to int, even
+	// when the large frame has not arrived yet. The regular reader also
+	// checks this bound before allocating its buffer.
+	if msgLen > maxServerMessageBytes {
+		return nil, false, &TransportError{Op: constOpRead, Addr: t.addr, cause: proto.ErrInvalidMessage}
+	}
 
 	// Check if full message is buffered
 	if buffered < lengthPrefixSize+int(msgLen) {

@@ -58,6 +58,9 @@ func (t *Tx) finish(msg *proto.QuicClientMessage, opName string) error {
 	if err := t.conn.transport.SendProto(t.ctx, msg); err != nil {
 		t.done = true
 		t.conn.markConnFailed()
+		if opName == constOpCommit {
+			return unknownOutcome(err)
+		}
 		return transportErrBadConn(err)
 	}
 
@@ -66,6 +69,9 @@ func (t *Tx) finish(msg *proto.QuicClientMessage, opName string) error {
 	if err != nil {
 		t.done = true
 		t.conn.markConnFailed()
+		if opName == constOpCommit {
+			return unknownOutcome(err)
+		}
 		return transportErrBadConn(err)
 	}
 
@@ -75,7 +81,7 @@ func (t *Tx) finish(msg *proto.QuicClientMessage, opName string) error {
 		if resp.GetCommit() == nil {
 			t.done = true
 			t.conn.markConnFailed()
-			return fmt.Errorf("expected COMMIT response")
+			return unknownOutcome(fmt.Errorf("expected COMMIT response"))
 		}
 	case constOpRollback:
 		if resp.GetRollback() == nil {

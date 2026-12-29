@@ -121,7 +121,8 @@ const (
 //   - Server status classes are tested last, so a typed sentinel the driver
 //     raised always beats a status class inferred from the wire.
 func Classify(err error) RetryClass {
-	if err == nil {
+	// An ambiguous write takes precedence over its transport cause.
+	if err == nil || errors.Is(err, ErrOutcomeUnknown) {
 		return RetryNever
 	}
 

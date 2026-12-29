@@ -810,14 +810,14 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.Name
 		// pool evicts it — critical inside an active tx where leaving
 		// inTx=true would leak into the next BeginTx (R4).
 		c.markConnFailed()
-		return nil, transportErrBadConn(err)
+		return nil, afterDispatch(query, err)
 	}
 
 	// Read response
 	resp, err := c.transport.ReceiveProto(ctx)
 	if err != nil {
 		c.markConnFailed()
-		return nil, transportErrBadConn(stillRunningOnTheEngine(err))
+		return nil, afterDispatch(query, stillRunningOnTheEngine(err))
 	}
 
 	execResp := resp.GetExecute()
@@ -825,7 +825,7 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.Name
 		// Unexpected payload shape signals stream desync; the conn
 		// is no longer trustworthy for tx-state reconciliation.
 		c.markConnFailed()
-		return nil, fmt.Errorf("expected Execute response")
+		return nil, afterDispatch(query, fmt.Errorf("expected Execute response"))
 	}
 
 	if execResp.GetError() != nil {
@@ -855,7 +855,7 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.Name
 		counts, err = c.drainExecStream(ctx, execResp)
 		if err != nil {
 			c.markConnFailed()
-			return nil, transportErrBadConn(err)
+			return nil, afterDispatch(query, err)
 		}
 	}
 
@@ -958,7 +958,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		// clears the inTx bit and flags the conn for eviction.
 		c.markConnFailed()
 		c.mu.Unlock()
-		return nil, transportErrBadConn(err)
+		return nil, afterDispatch(query, err)
 	}
 
 	// Read response (could be schema, page, error, etc.)
@@ -966,7 +966,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	if err != nil {
 		c.markConnFailed()
 		c.mu.Unlock()
-		return nil, transportErrBadConn(err)
+		return nil, afterDispatch(query, err)
 	}
 
 	execResp := resp.GetExecute()
@@ -977,7 +977,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		// with something else is desynchronised, and which frame it was is the
 		// whole diagnosis (a stale pull response means a previous result set
 		// was not drained; a hello means the session was re-handshaked).
-		return nil, fmt.Errorf("expected Execute response, got %s", describeServerMessage(resp))
+		return nil, afterDispatch(query, fmt.Errorf("expected Execute response, got %s", describeServerMessage(resp)))
 	}
 
 	if execResp.GetError() != nil {
@@ -1014,7 +1014,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		if err != nil {
 			c.markConnFailed()
 			c.mu.Unlock()
-			return nil, transportErrBadConn(err)
+			return nil, afterDispatch(query, err)
 		}
 		pageExecResp := pageResp.GetExecute()
 		if pageExecResp != nil && pageExecResp.GetError() != nil {
@@ -1032,18 +1032,22 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 		}
 
 		rows := &Rows{
+			mutating: !c.cfg.ReadOnly && IsMutatingStatement(query),
 			conn:     c,
 			ctx:      ctx,
 			columns:  columns,
 			pageSize: c.cfg.PageSize,
 		}
 
-		if pageExecResp != nil && pageExecResp.GetPage() != nil {
-			rows.protoBuffer = pageExecResp.GetPage().GetRows()
-			rows.final = pageExecResp.GetPage().GetFinal()
-		} else {
-			rows.final = true
+		// A complete empty result still has a final page. Metadata or
+		// another kind of response cannot stand in for that page.
+		if pageExecResp.GetPage() == nil {
+			c.markConnFailed()
+			c.mu.Unlock()
+			return nil, afterDispatch(query, fmt.Errorf("geode: missing result page after schema: %w", io.ErrUnexpectedEOF))
 		}
+		rows.protoBuffer = pageExecResp.GetPage().GetRows()
+		rows.final = pageExecResp.GetPage().GetFinal()
 
 		c.activeRows = rows
 		c.state = StateFetching
@@ -1053,6 +1057,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	// If we got a page directly in the first response
 	if execResp.GetPage() != nil {
 		rows := &Rows{
+			mutating:    !c.cfg.ReadOnly && IsMutatingStatement(query),
 			conn:        c,
 			ctx:         ctx,
 			columns:     columns,
@@ -1067,6 +1072,7 @@ func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 
 	// Empty result set
 	rows := &Rows{
+		mutating: !c.cfg.ReadOnly && IsMutatingStatement(query),
 		conn:     c,
 		ctx:      ctx,
 		columns:  columns,

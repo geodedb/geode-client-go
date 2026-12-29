@@ -288,7 +288,7 @@ func (s *Session) observe(err error) {
 	if err == nil {
 		return
 	}
-	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) {
+	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, ErrOutcomeUnknown) {
 		s.retire()
 	}
 }

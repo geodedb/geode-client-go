@@ -197,6 +197,7 @@ func TestIntegration_ReadOnlyRoleRefusalIsNeverRetried(t *testing.T) {
 		"GRANT READ ON GRAPH "+roleGraph+" TO "+roUser); err != nil {
 		t.Logf("GRANT READ ON GRAPH: %v (may already be granted)", err)
 	}
+	bindReadOnlyProbe(ctx, t, admin, roUser)
 
 	// hostPortFromDSN drops the query string, so the tenant has to be re-bound:
 	// under strict tenancy an unscoped statement is refused with the SAME 42501

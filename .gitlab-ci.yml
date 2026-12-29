@@ -1,33 +1,17 @@
-workflow:
-  auto_cancel:
-    on_job_failure: all
-    on_new_commit: interruptible
-  rules:
-    - if: $CI_COMMIT_TAG
-      auto_cancel:
-        on_new_commit: none
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
-      when: never
-    - when: always
-
-# =============================================================================
-# Geode Go Client CI/CD Pipeline
-# Uses DevNW CI/CD Catalog components
-# =============================================================================
-#
-# Security Note: Unit tests and lint checks MUST NOT allow failure to prevent
-# security regressions from being merged. Only optional stages (integration
-# tests requiring external services, SBOM scanning) may allow failure.
-#
-# Supply Chain Security: All CI components are pinned to specific versions
-# for supply chain security (CWE-1104). Review and update versions periodically.
 
 include:
-  # Pinned to v1.11.0 for supply chain security
-  - component: gitlab.com/devnw/ci-catalog/go-lint@d70a313e1c1a3d3a4383d1ee65a2482571426ec0
+  - component: gitlab.devnw.com/platform/ci-catalog/mr-policy@v1.69.1
     inputs:
+      image: registry.devnw.com/platform/ci-catalog/signing@sha256:405efbbaeddf74d176b399ac470d574eb92e548b2d5481f0897c50c559df798c
+  - project: platform/ci-catalog
+    file: /workflow.yml
+    ref: v1.69.1
+  # Pinned to v1.11.0 for supply chain security
+  - component: gitlab.devnw.com/platform/ci-catalog/go-lint@v1.59.0
+    inputs:
+      tags: [container-build, linux, amd64]
       git_depth: "1"
-      go_version: "1.27.3"
+      go_version: "1.27.5"
       stage: lint
       # Lint includes gosec security checks - must not allow failure
       allow_failure: false
@@ -35,15 +19,16 @@ include:
       # with go 1.26 and refuses to load the config.
       golangci_version: 'v2.15.0'
 
-  - component: gitlab.com/devnw/ci-catalog/go-build@d70a313e1c1a3d3a4383d1ee65a2482571426ec0
+  - component: gitlab.devnw.com/platform/ci-catalog/go-build@v1.59.0
     inputs:
-      go_version: "1.27.3"
+      tags: [container-build, linux, amd64]
+      go_version: "1.27.5"
       stage: build
 
-  - component: gitlab.com/devnw/ci-catalog/go-test@d70a313e1c1a3d3a4383d1ee65a2482571426ec0
+  - component: gitlab.devnw.com/platform/ci-catalog/go-test@v1.59.0
     inputs:
-      tags: [company, linux, x86]
-      go_version: "1.27.3"
+      tags: [container-build, linux, amd64]
+      go_version: "1.27.5"
       stage: test
       # Unit tests (with -short flag) must pass. Integration tests that
       # require a running Geode server are skipped with -short.
@@ -59,10 +44,10 @@ include:
   #   tag, branch push: never.
   # Each target's result is in the job log; crashers are uploaded as
   # artifacts (testdata/fuzz) so they can be committed as seeds.
-  - component: gitlab.com/devnw/ci-catalog/go-fuzz@d70a313e1c1a3d3a4383d1ee65a2482571426ec0
+  - component: gitlab.devnw.com/platform/ci-catalog/go-fuzz@v1.59.0
     inputs:
-      tags: [company, linux, x86]
-      go_version: "1.27.3"
+      tags: [container-build, linux, amd64]
+      go_version: "1.27.5"
       stage: test
       extended_fuzztime: '5m'
       changes:
@@ -73,17 +58,22 @@ include:
         - '.gitlab-ci.yml'
 
   # Security scanning - pinned to v1.11.0
-  - component: gitlab.com/devnw/ci-catalog/security-gitleaks@v1.64.1
+  - component: gitlab.devnw.com/platform/ci-catalog/security-gitleaks@v1.64.1
 
   # SBOM generation and scanning - pinned to v1.11.0
   # allow_failure: external syft download may fail due to DNS/network issues
-  - component: gitlab.com/devnw/ci-catalog/sbom-generate@v1.64.1
+  - component: gitlab.devnw.com/platform/ci-catalog/sbom-generate@v1.64.1
+    inputs:
+      tags: [container-build, linux, amd64]
 
-  - component: gitlab.com/devnw/ci-catalog/sbom-scan@v1.64.1
+  - component: gitlab.devnw.com/platform/ci-catalog/sbom-scan@v1.64.1
+    inputs:
+      tags: [container-build, linux, amd64]
 
   # Release creation - pinned to v1.11.0
-  - component: gitlab.com/devnw/ci-catalog/release-semantic@v1.64.1
+  - component: gitlab.devnw.com/platform/ci-catalog/release-semantic@v1.64.1
     inputs:
+      tags: [container-build, linux, amd64]
       release_auth: job_token
       stage: release
 
@@ -118,7 +108,7 @@ go-fuzz:
 
 default:
   interruptible: true
-  tags: [company, linux, x86]
+  tags: [company, linux, amd64]
 stages:
   - lint
   - build
@@ -142,13 +132,11 @@ stages:
 proto-check:
   extends: .go-validation-cache
   stage: lint
-  image: golang:1.27.5
+  image: golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
   script:
     - make proto-check
   allow_failure: false
-  tags:
-    - company
-    - linux
+  tags: [container-build, linux, amd64]
 
 # =============================================================================
 # Integration lane — real pinned Geode engine, race detector on.
@@ -162,7 +150,7 @@ proto-check:
 .integration-geode-base:
   extends: .go-validation-cache
   stage: integration
-  image: golang:1.27.5
+  image: golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
   services:
     - name: geodedb/geode:0.8.27@sha256:2c5a9b856ab7ba4b12e6bc88786a663c3321270eec308bde5f8f9028fa69bb85
       alias: geode
@@ -210,12 +198,7 @@ proto-check:
   # gRPC parity can use the dedicated fleets and Spot overflow. The QUIC
   # stress matrix below additionally requires a fixed Docker worker because
   # its connection-load deadlines need more headroom than a 2-vCPU Spot host.
-  tags:
-    - company
-    - dedicated
-    - amd64
-    - linux
-    - x86
+  tags: [container-build, linux, amd64]
 
 # Keep each suite below the existing 20-minute test timeout, with a fresh
 # service for each job. The 30,000-operation regression remains unchanged;
@@ -226,7 +209,7 @@ integration:geode:
   # The same pinned engine and suites passed on the fixed AWS worker, while
   # the post-merge Spot runs timed out during concurrent reads and new QUIC
   # handshakes. Keep all workloads/deadlines intact on the fixed worker fleets.
-  tags: [company, dedicated, docker, linux, amd64, x86]
+  tags: [container-build, linux, amd64]
   parallel:
     matrix:
       - GEODE_INTEGRATION_SUITE: [sustained-ingest, load, other]

@@ -347,7 +347,7 @@ loader can act on a failure instead of guessing:
 
 | Class | Meaning |
 |-------|---------|
-| `RetryNever` | Deterministic. The same request fails the same way. |
+| `RetryNever` | A refusal or uncertain outcome. Do not repeat automatically. |
 | `RetrySameConn` | Transient; retry on the connection you have. |
 | `RetryNewConn` | The connection or its server is wrong; take a new one. |
 | `RetryBackoff` | Overloaded/exhausted; wait before retrying. |
@@ -355,6 +355,22 @@ loader can act on a failure instead of guessing:
 `RetryPolicy.Classes` selects which classes a `Retry` attempt covers, and
 `Pool.RetrySession` re-pins a session across attempts (honouring
 `RetryNewConn` by closing and re-pinning).
+
+If a write or commit loses its reply, check
+`errors.Is(err, geode.ErrOutcomeUnknown)`. A server may already have
+applied the change. Read the current record or check your idempotency key
+before deciding what to do. The driver retires that connection and returns
+`RetryNever`. This also covers prepared writes, writes with a returned row
+and a mutating `PROFILE`. A classified read may reconnect before any rows
+have reached the caller. A partial result always requires checking
+`rows.Err()`. Discard incomplete results before starting a new read.
+
+For paged views use an ordered key, bind the last returned position as an
+`int64` and scan the next position and source revision into typed values.
+Never round positions through a JSON number in JavaScript. Keep those keys
+in the service and give the caller an opaque reference. Recheck access and
+the active revision at each lookup and restart expired searches. The driver
+does not authenticate application users or own their page tokens.
 
 Three classifications are pinned to engine behaviour at 0.8.15 and deviate from
 the obvious reading of the GQLSTATE:

@@ -853,10 +853,16 @@ func (c *Conn) planRoundTrip(
 	})
 	if err := c.transport.SendProto(ctx, msg); err != nil {
 		c.markConnFailed()
+		if kind == planProfile {
+			return nil, afterDispatch(query, err)
+		}
 		return nil, transportErrBadConn(err)
 	}
-
-	return c.collectPlanFrames(ctx, kind)
+	frames, err := c.collectPlanFrames(ctx, kind)
+	if err != nil && kind == planProfile && c.state == StateInError && IsMutatingStatement(query) {
+		return nil, unknownOutcome(err)
+	}
+	return frames, err
 }
 
 // collectPlanFrames reads response frames until the plan is complete.

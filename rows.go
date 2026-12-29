@@ -19,7 +19,8 @@ type ColumnInfo struct {
 
 // Rows represents a result set from a query.
 type Rows struct {
-	conn *Conn
+	mutating bool
+	conn     *Conn
 	// ctx is the context of the query that produced these rows. Paging
 	// (fetchNextPage) reads more frames from the wire, so cancellation must
 	// be observed between pages and reported as ctx.Err() rather than as a
@@ -197,7 +198,7 @@ func (r *Rows) Next(dest []driver.Value) error {
 	// immediately instead of draining the page it already holds, and before
 	// every PULL fetchNextPage would otherwise issue.
 	if err := r.abortOnCancel(); err != nil {
-		return err
+		return r.incomplete(err)
 	}
 
 	for {
@@ -224,14 +225,14 @@ func (r *Rows) Next(dest []driver.Value) error {
 		// No more buffered rows
 		if r.final {
 			if err := r.finishPendingPull(); err != nil {
-				return err
+				return r.incomplete(err)
 			}
 			return io.EOF
 		}
 
 		// Fetch next page
 		if err := r.fetchNextPage(); err != nil {
-			return err
+			return r.incomplete(err)
 		}
 	}
 }
