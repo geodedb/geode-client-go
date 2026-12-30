@@ -84,7 +84,7 @@ var mutatingKeywords = []string{
 // write, keyed by the procedure's uppercased dotted name.
 //
 // It mirrors the engine's own read_only_procedure_names table
-// (geode 0.8.15, src/execution/procedure_access.zig:20-129), which
+// (src/execution/procedure_access.zig in Geode), which
 // classifyCallProcedure consults with the same "unlisted means .mutating"
 // default. Wildcards are deliberately NOT used: `geode.fts.search` is a read
 // but `geode.fts.rebuild` drops and rebuilds a fulltext engine, and
@@ -157,6 +157,14 @@ var readOnlyProcedures = map[string]bool{
 	"GEODE.FTS.SEARCH":    true,
 	"GEODE.FTS.PHRASE":    true,
 	"GEODE.FTS.PROXIMITY": true,
+
+	// Search qualification and index inspection (SONNY-808). Rebuild,
+	// promotion and rollback still require a writable connection. The
+	// server enforces tenant membership and procedure privileges.
+	"GEODE.RETRIEVAL.COVERAGE": true,
+	"GEODE.RETRIEVAL.READY":    true,
+	"GEODE.INDEX.BUILD_STATUS": true,
+	"GEODE.VECTOR.GENERATIONS": true,
 
 	// Timeseries readers. geode.ts.insert / insert_many are excluded.
 	"GEODE.TS.RANGE":      true,
