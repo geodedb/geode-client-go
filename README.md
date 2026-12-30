@@ -453,6 +453,13 @@ asserted against a real listener (`TestIntegration_GRPC*`, run by
 `make test-integration-docker-grpc-race`). One engine limit and four
 deliberate differences separate the two wires.
 
+With Geode 0.8.27, a single 20,000-row gRPC read can still return a
+flow-control error partway through. Discard any partial result on error.
+For a stable ordered dataset, request bounded ranges with an exclusive
+end. The integration suite checks 20 adjacent ranges of 1,000 narrow
+integers, including each boundary. This sample size is specific to those
+rows. For a changing dataset, use a consistent snapshot.
+
 > **gRPC is for SMALL results at engine 0.8.15 (GAP-SONNY806-07, High, engine
 > ticket SONNY-1560).** A single `Execute` delivers roughly **64 KiB** of
 > pushed payload — a few thousand narrow rows, or a few hundred wide ones —

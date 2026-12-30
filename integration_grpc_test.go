@@ -1046,11 +1046,11 @@ func seedGRPCPagedRows(ctx context.Context, t *testing.T, db *sql.DB, n int) {
 // the driver's page loop.
 const grpcPushedRowCeiling = 5632 // 44 pages of narrow integer rows
 
-// grpcMultiPageQuery returns 1000 narrow rows — eight pushed pages, ~11 KiB,
-// comfortably inside the ceiling — without seeding anything. `FOR ... IN
-// range(...)` is the generator geode 0.8.15 accepts; `UNWIND range(...)` is a
-// parse error at this version.
-const grpcMultiPageQuery = "FOR i IN range(0, 999) RETURN i"
+// The pinned engine excludes the upper bound. Both pushed-result probes
+// must ask for the full number of rows that they require on a clean EOF.
+func grpcRangeQuery(rows int) string {
+	return fmt.Sprintf("FOR i IN range(0, %d) RETURN i", rows)
+}
 
 // TestIntegration_GRPCEarlyCloseDoesNotWedgeTheSession is the Task 14c
 // regression test: abandoning a pushed result before its final page must leave
@@ -1107,7 +1107,9 @@ func TestIntegration_GRPCEarlyCloseDoesNotWedgeTheSession(t *testing.T) {
 
 	// Control arm: the probe really does span several pushed pages, so the
 	// early Close below abandons a result rather than ending a finished one.
-	full, err := conn.QueryContext(base, grpcMultiPageQuery, nil)
+	const controlRows = 1000 // Eight pushed pages on the pinned service.
+	query := grpcRangeQuery(controlRows)
+	full, err := conn.QueryContext(base, query, nil)
 	if err != nil {
 		t.Fatalf("control QueryContext over gRPC: %v", err)
 	}
@@ -1115,12 +1117,15 @@ func TestIntegration_GRPCEarlyCloseDoesNotWedgeTheSession(t *testing.T) {
 	if err := full.Close(); err != nil {
 		t.Fatalf("control Close: %v", err)
 	}
+	if total != controlRows {
+		t.Fatalf("control returned %d rows, want %d", total, controlRows)
+	}
 	if total <= grpcStreamPageSize {
 		t.Fatalf("the probe returned %d rows, which fits in one %d-row pushed page: "+
 			"an early Close would abandon nothing", total, grpcStreamPageSize)
 	}
 
-	rows, err := conn.QueryContext(base, grpcMultiPageQuery, nil)
+	rows, err := conn.QueryContext(base, query, nil)
 	if err != nil {
 		t.Fatalf("QueryContext over gRPC: %v", err)
 	}
@@ -1180,6 +1185,41 @@ func TestIntegration_GRPCEarlyCloseDoesNotWedgeTheSession(t *testing.T) {
 	}
 }
 
+// TestIntegration_GRPCRangeWindows checks the complete set independently
+// of single-stream flow control. An omitted or repeated boundary fails at
+// its first incorrect value, even when the final count still looks right.
+func TestIntegration_GRPCRangeWindows(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	conn := grpcDriverConn(t, ctx, grpcWedgeGraph)
+	const want, width = 20000, 1000
+	for start := 0; start < want; start += width {
+		end := start + width
+		rows, err := conn.QueryContext(ctx, fmt.Sprintf("FOR i IN range(%d, %d) RETURN i", start, end), nil)
+		if err != nil {
+			t.Fatalf("query at %d: %v", start, err)
+		}
+		dest := make([]driver.Value, len(rows.Columns()))
+		for i := start; i < end; i++ {
+			if err := rows.Next(dest); err != nil {
+				_ = rows.Close()
+				t.Fatalf("range ended at %d before %d: %v", i, end, err)
+			}
+			if len(dest) != 1 || dest[0] != int64(i) {
+				_ = rows.Close()
+				t.Fatalf("unexpected range value at %d", i)
+			}
+		}
+		stop := rows.Next(dest)
+		if err := rows.Close(); err != nil {
+			t.Fatalf("close at %d: %v", end, err)
+		}
+		if !errors.Is(stop, io.EOF) {
+			t.Fatalf("range did not end at %d: %v", end, stop)
+		}
+	}
+}
+
 // TestIntegration_GRPCLargePushedResultFailsLoudly pins the property that
 // survives GAP-SONNY806-07 either way: a gRPC result the engine cannot finish
 // pushing must reach the caller as an ERROR, never as a short result set that
@@ -1203,19 +1243,24 @@ func TestIntegration_GRPCLargePushedResultFailsLoudly(t *testing.T) {
 	defer cancel()
 
 	started := time.Now()
-	rows, err := conn.QueryContext(ctx,
-		fmt.Sprintf("FOR i IN range(0, %d) RETURN i", want-1), nil)
+	rows, err := conn.QueryContext(ctx, grpcRangeQuery(want), nil)
 	if err != nil {
 		t.Fatalf("QueryContext over gRPC: %v", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	dest := make([]driver.Value, len(rows.Columns()))
+	if len(dest) != 1 {
+		t.Fatalf("range returned %d columns, want one", len(dest))
+	}
 	read := 0
 	var stop error
 	for {
 		if stop = rows.Next(dest); stop != nil {
 			break
+		}
+		if got, ok := dest[0].(int64); !ok || got != int64(read) {
+			t.Fatalf("pushed row %d = %v (%T), want %d in order", read, dest[0], dest[0], read)
 		}
 		read++
 	}

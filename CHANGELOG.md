@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- SONNY-808 corrects the gRPC range fixtures for the exclusive upper
+  bound on the pinned Geode 0.8.27 service. The large stream now checks
+  every delivered value and still rejects a short successful result.
+  An independent test reads 20,000 consecutive values in bounded queries.
+
 ### Changed
 
 - Engine pin moved to **geode 0.8.26** (`geodedb/geode:0.8.26`, manifest-list
