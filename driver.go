@@ -34,6 +34,8 @@
 //   - key: Path to client key (for mTLS)
 //   - insecure: Skip TLS verification (testing only)
 //   - connect_timeout: Connection timeout in seconds (default: 0 = no timeout)
+//   - totp_code: MFA TOTP code (see Config.TOTPProvider for pools)
+//   - recovery_code: single-use MFA recovery code
 //
 // A repeated option key resolves to its LAST occurrence, so a DSN can be
 // extended by appending overrides, e.g. base+"&tenant=override" always wins
@@ -157,7 +159,7 @@ func (d *Driver) OpenConnector(name string) (driver.Connector, error) {
 	// throughput at c=4 regardless of how many goroutines or workers
 	// the application configured (e.g. msft-graph --workers 16 stalled
 	// because workers 5-16 contended for the same 4 connections).
-	if cfg.Transport == TransportQUIC {
+	if usesQUICPool(cfg) {
 		size := cfg.PoolSize
 		if size <= 0 {
 			size = DefaultQUICPoolSize
@@ -224,7 +226,7 @@ func NewConnector(cfg *Config) (*Connector, error) {
 		driver: &registeredDriver,
 		cfg:    out,
 	}
-	if out.Transport == TransportQUIC {
+	if usesQUICPool(out) {
 		size := out.PoolSize
 		if size <= 0 {
 			size = DefaultQUICPoolSize
@@ -232,6 +234,14 @@ func NewConnector(cfg *Config) (*Connector, error) {
 		c.quicPool = NewQUICPool(out, size)
 	}
 	return c, nil
+}
+
+// usesQUICPool reports whether connections share a QUIC pool. A recovery code
+// is excluded: the pool sends HELLO on an anchor stream and again on each
+// request stream, so the anchor would spend the code and the request stream
+// would then be refused. Without the pool, one connection is one HELLO.
+func usesQUICPool(cfg *Config) bool {
+	return cfg.Transport == TransportQUIC && cfg.RecoveryCode == ""
 }
 
 // Connector implements driver.Connector.

@@ -2,6 +2,7 @@
 package redact
 
 import (
+	"net/url"
 	"strings"
 )
 
@@ -14,8 +15,12 @@ const (
 
 // isCredentialParam reports whether the given query parameter key holds a credential.
 func isCredentialParam(key string) bool {
+	// The DSN parser percent-decodes keys, so match what it will see.
+	if decoded, err := url.QueryUnescape(key); err == nil {
+		key = decoded
+	}
 	switch strings.ToLower(key) {
-	case "user", "username", "pass", "password":
+	case "user", "username", "pass", "password", "totp_code", "recovery_code":
 		return true
 	default:
 		return false

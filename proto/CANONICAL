@@ -1,4 +1,6 @@
 # Provenance of proto/geode.proto. Regenerate with `make generate-proto`.
+# HelloRequest fields 11 and 12 are added on top of the commit below, ahead of
+# the engine release that carries them.
 source: src/proto/geode.proto
 engine_commit: c4bd96acc09ff6d60ff7d87a12f29294fc24c1b7
 sha256: 466602f2649fe6807377649c558f16d49400730adb21e638f264c3d3acdbbb9d

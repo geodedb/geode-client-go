@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- MFA second-factor login (SONNY-6603): `Config.TOTPCode`,
+  `Config.RecoveryCode` and `Config.TOTPProvider`, the DSN parameters
+  `totp_code` and `recovery_code` (both masked by `RedactDSN`), and
+  `ErrMFARequiredOrFailed`. HELLO is unchanged when none of them is set.
+  `Config` now holds a function value, so two `Config` values can no longer be
+  compared with `==`.
+
+### Security
+
+- `ParseDSN` errors no longer echo credentials from a malformed DSN.
+
 ### Fixed
 
 - SONNY-808 corrects the gRPC range fixtures for the exclusive upper

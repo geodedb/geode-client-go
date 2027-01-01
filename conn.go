@@ -317,7 +317,13 @@ func pooledHello(ctx context.Context, conn *Conn, pc *pooledConn, pool *QUICPool
 		// every case the driver can distinguish (bad credentials, a refused
 		// graph bind, a dropped connection), so the connection leaves the pool
 		// rather than serving the next caller the same failure.
-		pool.remove(pc)
+		//
+		// A second-factor failure is the exception: the connection's anchor and
+		// any sibling streams are already logged in, and removing it would
+		// orphan it (remove does not close) for an expired code.
+		if !isSecondFactorFailure(err) {
+			pool.remove(pc)
+		}
 		return err
 	}
 	pc.markAuthedHello(resp.GetGraph(), resp.GetSessionId(), resp.GetCapabilities())
@@ -545,6 +551,9 @@ func sendHello(ctx context.Context, cfg *Config, transport Transport) (*proto.He
 		role := cfg.Role
 		req.Role = &role
 	}
+	if err := setSecondFactor(ctx, cfg, req); err != nil {
+		return nil, err
+	}
 	msg := proto.NewHelloMessage(req)
 	if err := transport.SendProto(ctx, msg); err != nil {
 		return nil, fmt.Errorf("failed to send HELLO: %w", err)
@@ -563,12 +572,51 @@ func sendHello(ctx context.Context, cfg *Config, transport Transport) (*proto.He
 
 	if !helloResp.GetSuccess() {
 		return nil, &DriverError{
-			Code:    "AUTH",
+			Code:    codeAuth,
 			Message: helloResp.GetErrorMessage(),
 		}
 	}
 
 	return helloResp, nil
+}
+
+// totpProviderError marks a HELLO that was never sent because TOTPProvider
+// failed.
+type totpProviderError struct{ cause error }
+
+func (e *totpProviderError) Error() string {
+	return "geode: TOTP code provider: " + e.cause.Error()
+}
+
+func (e *totpProviderError) Unwrap() error { return e.cause }
+
+// setSecondFactor adds the MFA proof to a HELLO. An unset proof leaves its
+// field absent. Config.Validate has already refused a recovery code combined
+// with either TOTP source.
+func setSecondFactor(ctx context.Context, cfg *Config, req *proto.HelloRequest) error {
+	totp := cfg.TOTPCode
+	if cfg.TOTPProvider != nil {
+		code, err := cfg.TOTPProvider(ctx)
+		if err != nil {
+			return &totpProviderError{cause: err}
+		}
+		totp = code
+	}
+	if totp != "" {
+		req.TotpCode = &totp
+	}
+	if cfg.RecoveryCode != "" {
+		recovery := cfg.RecoveryCode
+		req.RecoveryCode = &recovery
+	}
+	return nil
+}
+
+// isSecondFactorFailure reports a HELLO failure that says nothing about the
+// connection it was attempted on.
+func isSecondFactorFailure(err error) bool {
+	var pe *totpProviderError
+	return errors.Is(err, ErrMFARequiredOrFailed) || errors.As(err, &pe)
 }
 
 // Prepare returns a prepared statement.

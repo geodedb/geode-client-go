@@ -120,6 +120,8 @@ grpc://[2001:db8::1]:50051
 | `graph` | Graph bound at connect (`USE GRAPH`, created first unless read-only) | |
 | `tenant`/`tenant_id` | Tenant bound for the session at HELLO | |
 | `role` | Role bound for the session at HELLO | |
+| `totp_code` | MFA TOTP code ([Multi-factor authentication](#multi-factor-authentication)) | |
+| `recovery_code` | Single-use MFA recovery code | |
 | `strict_tenancy` | Refuse a config with no concrete tenant (`ErrTenantRequired`) | false |
 | `pool_size` | Max QUIC connections in the shared pool (QUIC only) | 16 |
 | `max_streams` | Max concurrent streams across the pool (QUIC only) | 64 |
@@ -234,6 +236,52 @@ err := db.QueryRowContext(ctx,
   metric mismatch `42704` (both in `DriverError.Code`); only `vectorf32($v)`
   storage arms the vector index (SONNY-1224); and `knn` silently downgrades to
   a scan when another graph shares the property name (SONNY-1223).
+
+## Multi-factor authentication
+
+A user with MFA enabled sends a second factor after the password. This needs a
+Geode release with MFA login support. A user without MFA needs no change.
+
+Use a provider for anything long-lived. Pools and reconnects open connections
+at any time, and a TOTP code expires after about 90 seconds:
+
+```go
+connector, err := geode.NewConnector(&geode.Config{
+    Host: "db.example.com", Port: "3141",
+    Username: user, Password: password,
+    TOTPProvider: func(ctx context.Context) (string, error) {
+        return currentTOTPCode(ctx) // your TOTP source
+    },
+})
+if err != nil {
+    return err
+}
+db := sql.OpenDB(connector)
+```
+
+The provider is called before every HELLO. One new connection can perform more
+than one, and they can run concurrently, so it must be safe for concurrent use.
+It must return promptly and must not use the database it is logging in to.
+
+For a one-off connection, pass a code in the config (`TOTPCode`) or the DSN
+(`?totp_code=123456`). A recovery code (`RecoveryCode`, `?recovery_code=`)
+works once: only the first connection opened with it can log in, so keep that
+one open (`db.SetMaxOpenConns(1)`, `db.SetMaxIdleConns(1)`, no idle timeout or
+lifetime limit; `geode.NewPool` sets both limits, so use `sql.Open`). The
+provider takes precedence over `TOTPCode`; a recovery code cannot be combined
+with either.
+
+A refused second factor matches `geode.ErrMFARequiredOrFailed`:
+
+```go
+if errors.Is(err, geode.ErrMFARequiredOrFailed) {
+    // Missing, wrong, expired, used or locked. Do not retry the same code:
+    // five wrong codes lock the user's codes for five minutes.
+}
+```
+
+`geode.RedactDSN` masks both codes. Do not log a `Config` value: it holds the
+password and codes in plain fields.
 
 ## Tenancy
 

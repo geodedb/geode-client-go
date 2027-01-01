@@ -28,14 +28,16 @@ var requiredHelloFields = map[protoreflect.FieldNumber]struct {
 	name     string
 	optional bool
 }{
-	1: {"username", false},
-	2: {"password", false},
-	3: {"tenant_id", true},
-	4: {"client_name", false},
-	5: {"client_version", false},
-	6: {"wanted_conformance", false},
-	7: {"graph", true},
-	8: {"role", true},
+	1:  {"username", false},
+	2:  {"password", false},
+	3:  {"tenant_id", true},
+	4:  {"client_name", false},
+	5:  {"client_version", false},
+	6:  {"wanted_conformance", false},
+	7:  {"graph", true},
+	8:  {"role", true},
+	11: {"totp_code", true},
+	12: {"recovery_code", true},
 }
 
 // TestHelloRequest_HasTenantAndRole asserts, via the runtime protobuf

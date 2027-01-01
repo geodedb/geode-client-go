@@ -1,6 +1,7 @@
 package geode
 
 import (
+	"context"
 	"net"
 	"net/url"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"geodedb.com/geode/internal/redact"
 	"geodedb.com/geode/internal/validate"
 )
 
@@ -63,6 +65,10 @@ const (
 	// DSN query parameter keys.
 	paramTLS = "tls"
 
+	// DSN keys of the second-factor credentials.
+	paramTOTPCode     = "totp_code"
+	paramRecoveryCode = "recovery_code"
+
 	// constLocalhost is the default loopback hostname used in default configs.
 	constLocalhost = "localhost"
 
@@ -111,6 +117,30 @@ type Config struct {
 	//
 	// Tune via DSN: `?role=analyst`.
 	Role string
+
+	// TOTPCode is a six-digit second-factor code sent in HELLO for a user with
+	// MFA enabled. A code expires after about 90 seconds, so it only suits a
+	// connection opened straight away; anything that opens connections later
+	// (pools, reconnects) needs TOTPProvider. Never log it.
+	//
+	// Tune via DSN: `?totp_code=123456`.
+	TOTPCode string
+
+	// RecoveryCode is a single-use MFA recovery code sent in HELLO instead of
+	// a TOTP code. Because it works once, a config that carries one does not
+	// use the shared QUIC pool (which performs more than one HELLO), and only
+	// the first connection opened from it can log in. It cannot be combined
+	// with TOTPCode or TOTPProvider. Never log it.
+	//
+	// Tune via DSN: `?recovery_code=...`.
+	RecoveryCode string
+
+	// TOTPProvider, when set, is called for a fresh TOTP code before every
+	// HELLO, and takes precedence over TOTPCode. One new connection can perform
+	// more than one HELLO, and HELLOs can run concurrently, so it must be safe
+	// for concurrent use. It must return promptly, honor ctx, and not use the
+	// pool or DB it is authenticating. An empty code sends no second factor.
+	TOTPProvider func(ctx context.Context) (string, error)
 
 	// ReadOnly refuses mutating statements. The driver classifies and
 	// refuses them before the wire (ErrReadOnly) AND sets
@@ -296,6 +326,8 @@ func (c *Config) FormatDSN() string {
 	setQueryValue(q, "graph", c.Graph)
 	setQueryValue(q, "tenant", c.Tenant)
 	setQueryValue(q, "role", c.Role)
+	setQueryValue(q, paramTOTPCode, c.TOTPCode)
+	setQueryValue(q, paramRecoveryCode, c.RecoveryCode)
 	setQueryFlag(q, "read_only", c.ReadOnly)
 	setQueryFlag(q, "strict_tenancy", c.StrictTenancy)
 	if c.ConnectTimeout != 0 {
@@ -363,6 +395,8 @@ func (c *Config) FormatDSN() string {
 //   - tls: Enable/disable TLS ("0" or "false" to disable, gRPC only)
 //   - tenant: Tenant identifier sent in HELLO (alias: tenant_id)
 //   - role: FLE role sent in HELLO for field-level access control
+//   - totp_code: MFA TOTP code sent in HELLO
+//   - recovery_code: single-use MFA recovery code sent in HELLO
 //   - read_only: Refuse mutating statements (default: false, aliases: readonly, read-only)
 //   - strict_tenancy: Refuse to connect without a concrete tenant (default: false)
 //
@@ -437,7 +471,7 @@ func parseURLDSN(dsn string, cfg *Config) (*Config, error) {
 	if err != nil {
 		return nil, &ConfigError{
 			Field:   "dsn",
-			Value:   dsn,
+			Value:   redact.DSN(dsn),
 			Message: "invalid URL format",
 		}
 	}
@@ -544,7 +578,7 @@ func parseSimpleDSN(dsn string, cfg *Config) (*Config, error) {
 		if err != nil {
 			return nil, &ConfigError{
 				Field:   "options",
-				Value:   queryStr,
+				Value:   strings.TrimPrefix(redact.DSN("?"+queryStr), "?"),
 				Message: "invalid query parameters",
 			}
 		}
@@ -710,6 +744,12 @@ func applyQueryParams(params url.Values, cfg *Config) error {
 		case "role":
 			cfg.Role = val
 
+		case paramTOTPCode:
+			cfg.TOTPCode = val
+
+		case paramRecoveryCode:
+			cfg.RecoveryCode = val
+
 		case "read_only", "readonly", "read-only":
 			cfg.ReadOnly = dsnTruthy(val)
 
@@ -787,6 +827,16 @@ func (c *Config) Validate() error {
 		return &ConfigError{
 			Field:   "transport",
 			Message: "unsupported transport type",
+		}
+	}
+
+	// A HELLO carries one second factor. Which one the caller meant is not
+	// guessable, and a recovery code spent by mistake is gone. No Value: both
+	// fields are secrets.
+	if c.RecoveryCode != "" && (c.TOTPCode != "" || c.TOTPProvider != nil) {
+		return &ConfigError{
+			Field:   paramRecoveryCode,
+			Message: "cannot be combined with a TOTP code or TOTP provider",
 		}
 	}
 

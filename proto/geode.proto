@@ -99,6 +99,8 @@ message HelloRequest {
   string wanted_conformance = 6;
   optional string graph = 7;
   optional string role = 8;       // FLE role for field-level access control
+  optional string totp_code = 11; // Second-factor proof; never log.
+  optional string recovery_code = 12; // Single-use second-factor proof; never log.
 }
 
 message HelloResponse {

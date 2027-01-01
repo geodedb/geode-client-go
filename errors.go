@@ -74,6 +74,14 @@ var (
 	// the engine's prose.
 	ErrTenantScopeRequired = errors.New("geode: strict tenancy requires a concrete tenant scope")
 
+	// ErrMFARequiredOrFailed reports a HELLO refused on the second factor: the
+	// user has MFA enabled and the code was missing, wrong, expired, already
+	// used or locked out (the engine does not say which). Five wrong codes lock
+	// the user's codes for five minutes, so do not retry the same one. The
+	// error is still the *DriverError with code "AUTH" that any refused HELLO
+	// produces.
+	ErrMFARequiredOrFailed = errors.New("geode: MFA verification required or failed")
+
 	// ErrUnsupportedOnTransport reports a protocol message the selected
 	// transport cannot carry. It is a TRANSPORT capability gap, not a server
 	// refusal and not a connection failure: the same request over the same
@@ -194,6 +202,13 @@ func (e *DriverError) IsRetryable() bool {
 // it), so the code by itself cannot distinguish a tenancy refusal.
 const tenantScopeRequiredPrefix = "Tenant scope required"
 
+// codeAuth is the DriverError code of a refused HELLO.
+const codeAuth = "AUTH"
+
+// mfaRefusalMessage is the engine's whole HELLO error_message for a refused
+// second factor.
+const mfaRefusalMessage = "MFA verification required or failed"
+
 // isTenantScopeRefusal reports whether this server error is the engine's
 // strict-tenancy refusal. Both Code and Class are consulted because the
 // GQLSTATE arrives in Code on the Execute error path (conn.go) while
@@ -217,6 +232,9 @@ func (e *DriverError) Is(target error) bool {
 	}
 	if target == ErrTenantScopeRequired {
 		return e.isTenantScopeRefusal()
+	}
+	if target == ErrMFARequiredOrFailed {
+		return e.Code == codeAuth && e.Message == mfaRefusalMessage
 	}
 	if t, ok := target.(*DriverError); ok {
 		if t.Code != "" && e.Code == t.Code {

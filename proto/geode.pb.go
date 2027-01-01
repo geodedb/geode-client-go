@@ -963,7 +963,9 @@ type HelloRequest struct {
 	ClientVersion     string                 `protobuf:"bytes,5,opt,name=client_version,json=clientVersion,proto3" json:"client_version,omitempty"`
 	WantedConformance string                 `protobuf:"bytes,6,opt,name=wanted_conformance,json=wantedConformance,proto3" json:"wanted_conformance,omitempty"`
 	Graph             *string                `protobuf:"bytes,7,opt,name=graph,proto3,oneof" json:"graph,omitempty"`
-	Role              *string                `protobuf:"bytes,8,opt,name=role,proto3,oneof" json:"role,omitempty"` // FLE role for field-level access control
+	Role              *string                `protobuf:"bytes,8,opt,name=role,proto3,oneof" json:"role,omitempty"`                                      // FLE role for field-level access control
+	TotpCode          *string                `protobuf:"bytes,11,opt,name=totp_code,json=totpCode,proto3,oneof" json:"totp_code,omitempty"`             // Second-factor proof; never log.
+	RecoveryCode      *string                `protobuf:"bytes,12,opt,name=recovery_code,json=recoveryCode,proto3,oneof" json:"recovery_code,omitempty"` // Single-use second-factor proof; never log.
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1050,6 +1052,20 @@ func (x *HelloRequest) GetGraph() string {
 func (x *HelloRequest) GetRole() string {
 	if x != nil && x.Role != nil {
 		return *x.Role
+	}
+	return ""
+}
+
+func (x *HelloRequest) GetTotpCode() string {
+	if x != nil && x.TotpCode != nil {
+		return *x.TotpCode
+	}
+	return ""
+}
+
+func (x *HelloRequest) GetRecoveryCode() string {
+	if x != nil && x.RecoveryCode != nil {
+		return *x.RecoveryCode
 	}
 	return ""
 }
@@ -6207,7 +6223,7 @@ const file_proto_geode_proto_rawDesc = "" +
 	"\arestore\x18\r \x01(\v2\x16.geode.RestoreResponseH\x00R\arestore\x12B\n" +
 	"\rupload_backup\x18\x0e \x01(\v2\x1b.geode.UploadBackupResponseH\x00R\fuploadBackup\x12/\n" +
 	"\x06cancel\x18\x0f \x01(\v2\x15.geode.CancelResponseH\x00R\x06cancelB\x05\n" +
-	"\x03msg\"\xb4\x02\n" +
+	"\x03msg\"\xa0\x03\n" +
 	"\fHelloRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12 \n" +
@@ -6217,11 +6233,16 @@ const file_proto_geode_proto_rawDesc = "" +
 	"\x0eclient_version\x18\x05 \x01(\tR\rclientVersion\x12-\n" +
 	"\x12wanted_conformance\x18\x06 \x01(\tR\x11wantedConformance\x12\x19\n" +
 	"\x05graph\x18\a \x01(\tH\x01R\x05graph\x88\x01\x01\x12\x17\n" +
-	"\x04role\x18\b \x01(\tH\x02R\x04role\x88\x01\x01B\f\n" +
+	"\x04role\x18\b \x01(\tH\x02R\x04role\x88\x01\x01\x12 \n" +
+	"\ttotp_code\x18\v \x01(\tH\x03R\btotpCode\x88\x01\x01\x12(\n" +
+	"\rrecovery_code\x18\f \x01(\tH\x04R\frecoveryCode\x88\x01\x01B\f\n" +
 	"\n" +
 	"_tenant_idB\b\n" +
 	"\x06_graphB\a\n" +
-	"\x05_role\"\xee\x01\n" +
+	"\x05_roleB\f\n" +
+	"\n" +
+	"_totp_codeB\x10\n" +
+	"\x0e_recovery_code\"\xee\x01\n" +
 	"\rHelloResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x1d\n" +
 	"\n" +
